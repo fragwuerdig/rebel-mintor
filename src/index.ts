@@ -1,4 +1,5 @@
 import express, { Request, Response } from 'express';
+import { handlerCwMint } from './handler_cw_mint';
 import { handlerCwSend } from './handler_cw_send';
 import { handlerNativeSend } from './handler_native_send';
 import { getLogger, getPort, getSigner } from './env';
@@ -46,11 +47,17 @@ const handlers: Record<string, (name: string, receiver: string) => Promise<strin
     },
     juris: handlerCwSend,
     lunc: handlerNativeSend,
+    usdt: handlerCwMint,
+    paxg: handlerCwMint,
+    btc: handlerCwMint,
+    usdc: handlerCwMint,
+    eth: handlerCwMint,
 };
 
 const RATE_LIMIT_MS = 24 * 60 * 60 * 1000;
 
 app.post('/v1/mint/:name', async (req: Request, res: Response): Promise<void> => {
+    console.log('Received request:', req.method, req.url, req.body);
     const name = req.params.name;
     const receiver = req.body.receiver;
     const clientIp = req.ip;
@@ -70,12 +77,14 @@ app.post('/v1/mint/:name', async (req: Request, res: Response): Promise<void> =>
     }*/
 
     if (typeof receiver !== 'string' || !receiver.startsWith('terra1')) {
+        console.error("Missing or invalid 'receiver' field:", receiver);
         res.status(400).json({ error: "Missing or invalid 'receiver' field." });
         return;
     }
 
     const handler = handlers[name];
     if (!handler) {
+        console.error(`No handler for '${name}'`);
         res.status(404).json({ error: `No handler for '${name}'` });
         return;
     }
@@ -86,17 +95,20 @@ app.post('/v1/mint/:name', async (req: Request, res: Response): Promise<void> =>
     const now = Date.now();
 
     if (ipTimestamps.has(ipKey) && now - ipTimestamps.get(ipKey)! < RATE_LIMIT_MS) {
+        console.error(`Rate limit exceeded for IP ${clientIp} and name ${name}`);
         res.status(429).json({ error: "Rate limit exceeded for this IP. Try again later." });
         return;
     }
 
     if (addressTimestamps.has(addressKey) && now - addressTimestamps.get(addressKey)! < RATE_LIMIT_MS) {
+        console.error(`Rate limit exceeded for address ${receiver} and name ${name}`);
         res.status(429).json({ error: "Rate limit exceeded for this address. Try again later." });
         return;
     }
 
     try {
         handler(name, receiver).then(async (hash: string) => {
+            console.info(`Mint request for ${name} to ${receiver} accepted. Transaction hash: ${hash}`);
             getLogger('server').info(`Mint request for ${name} to ${receiver} accepted. Transaction hash: ${hash}`);
             try {
                 let included = await waitTxInclusion(hash);
@@ -111,6 +123,7 @@ app.post('/v1/mint/:name', async (req: Request, res: Response): Promise<void> =>
                 addressTimestamps.delete(addressKey);
             }
         }).catch((error) => {
+            console.error(`Error processing mint request for ${name} to ${receiver}:`, error);
             getLogger('server').error(`Error processing mint request for ${name} to ${receiver}:`, error);
             ipTimestamps.delete(ipKey);
             addressTimestamps.delete(addressKey);
@@ -133,4 +146,3 @@ app.post('/v1/mint/:name', async (req: Request, res: Response): Promise<void> =>
 app.listen(port, () => {
     getLogger('server').info(`Server running on port ${port}`);
 });
-
