@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Box, Button, MenuItem, Select, TextField, Typography, FormControl, InputLabel } from '@mui/material';
 import { fromBech32 } from "@cosmjs/encoding";
 
-const assets = ['lunc', 'juris'];
+const assets = ['lunc', 'juris', 'eth', 'usdt', 'usdc', 'btc', 'paxg'];
 const API_URL = import.meta.env.VITE_API_URL;
 
 const isValidAddress = (address: string, prefix: string): boolean => {
