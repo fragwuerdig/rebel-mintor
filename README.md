@@ -57,7 +57,9 @@ Notes:
 
 ### CI and security
 
-Every push and pull request runs lint, typecheck, build and unit tests for both workspaces, plus a secret and seed-phrase scan; pull requests also get a dependency review. A nightly workflow scans dependencies and the full Git history. `npm install` activates a pre-push hook that blocks secrets and seed phrases locally. Details, the secret-response procedure and the one-time repository settings: [`docs/security/ci-security.md`](docs/security/ci-security.md).
+Every push and pull request runs lint (type-aware [Oxlint](https://oxc.rs/docs/guide/usage/linter), configured per workspace in `ui/.oxlintrc.json` and `worker/.oxlintrc.json`), typecheck, build and unit tests for both workspaces, plus a secret and seed-phrase scan; pull requests also get a dependency review. A nightly workflow scans dependencies and the full Git history. `npm install` activates a pre-push hook that blocks secrets and seed phrases locally. Details, the secret-response procedure and the one-time repository settings: [`docs/security/ci-security.md`](docs/security/ci-security.md).
+
+For lint results in your editor, install the Oxc extension (VS Code: `oxc.oxc-vscode`); it reads the same `.oxlintrc.json` files.
 
 ### Migrating from the Docker setup
 
