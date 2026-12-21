@@ -1,0 +1,8 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  // Cloudflare Pages project for the faucet UI. Attach the same custom domain that the
+  // Worker route in worker/wrangler.jsonc uses, so /v1/* stays same-origin.
+  "name": "rebel-mintor-ui",
+  "pages_build_output_dir": "./dist",
+  "compatibility_date": "2026-12-01"
+}

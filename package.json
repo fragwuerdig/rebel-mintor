@@ -10,6 +10,13 @@
   ],
   "scripts": {
     "build": "npm run build -w ui",
-    "test": "npm test -w worker && npm test -w ui"
+    "test": "npm test -w worker && npm test -w ui",
+    "dev": "concurrently -k -n worker,ui -c yellow,cyan \"npm run dev -w worker\" \"npm run dev -w ui\"",
+    "deploy:backend": "npm run deploy -w worker",
+    "deploy:ui": "npm run deploy -w ui",
+    "typecheck": "npm run typecheck -w worker && npm run build -w ui"
+  },
+  "devDependencies": {
+    "concurrently": "^10.1.0"
   }
 }
