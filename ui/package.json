@@ -12,7 +12,7 @@
     "deploy": "npm run build && wrangler pages deploy --branch main"
   },
   "dependencies": {
-    "@cosmjs/encoding": "0.38.1",
+    "@cosmjs/encoding": "0.39.0",
     "@emotion/react": "^11.14.0",
     "@emotion/styled": "^11.14.1",
     "@mui/icons-material": "^7.2.0",
@@ -27,7 +27,7 @@
     "@vitejs/plugin-react": "^4.5.2",
     "eslint": "^9.29.0",
     "eslint-plugin-react-hooks": "^5.2.0",
-    "eslint-plugin-react-refresh": "^0.4.20",
+    "eslint-plugin-react-refresh": "^0.5.8",
     "globals": "^16.2.0",
     "typescript": "~5.8.3",
     "typescript-eslint": "^8.34.1",
