@@ -70,6 +70,20 @@ export function parseExpectedSequence(log: string | undefined): number | undefin
   return match ? Number(match[1]) : undefined;
 }
 
+/** Expected sequence from a sequence-mismatch error (simulate or CheckTx); undefined otherwise. */
+export function expectedSequenceFromError(error: unknown): number | undefined {
+  const message = error instanceof Error ? error.message : String(error);
+  if (!/sequence mismatch|incorrect account sequence/i.test(message)) return undefined;
+  return parseExpectedSequence(message);
+}
+
+/** Maps a cosmjs broadcast error: definite CheckTx rejections become BroadcastRejected. */
+export function classifyBroadcastError(error: unknown): unknown {
+  if (!(error instanceof BroadcastTxError)) return error;
+  const mismatch = error.code === SEQUENCE_MISMATCH_CODE && error.codespace === "sdk";
+  return new BroadcastRejected(error.code, error.log ?? "", mismatch ? parseExpectedSequence(error.log) : undefined, mismatch);
+}
+
 export interface CosmjsChainConfig {
   rpcUrl: string;
   mnemonic: string;
@@ -162,16 +176,7 @@ export class CosmjsChain implements Chain {
     try {
       await withTimeout(client.broadcastTxSync(tx.bytes), RPC_TIMEOUT_MS, "broadcast");
     } catch (error) {
-      if (error instanceof BroadcastTxError) {
-        const mismatch = error.code === SEQUENCE_MISMATCH_CODE && error.codespace === "sdk";
-        throw new BroadcastRejected(
-          error.code,
-          error.log ?? "",
-          mismatch ? parseExpectedSequence(error.log) : undefined,
-          mismatch,
-        );
-      }
-      throw error;
+      throw classifyBroadcastError(error);
     }
   }
 

@@ -23,7 +23,8 @@ export function explorerTxUrl(hash: string, template: string | undefined = impor
 export async function pollTxStatus(hash: string, options: PollOptions = {}): Promise<TxOutcome> {
   const {
     intervalMs = 3000,
-    timeoutMs = 180_000,
+    // Covers expiry: ~20 blocks timeout + 3 margin + alarm interval, with room for slow blocks.
+    timeoutMs = 300_000,
     fetchFn = fetch,
     sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     now = Date.now,

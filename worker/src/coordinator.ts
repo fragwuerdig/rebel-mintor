@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { getAsset, buildMessage } from "./assets";
-import { BroadcastRejected, CosmjsChain, type Chain, type SignedTx } from "./chain";
+import { BroadcastRejected, CosmjsChain, expectedSequenceFromError, type Chain, type SignedTx } from "./chain";
 import { createLogger, errorMessage, type Env, type Logger } from "./env";
 
 export type MintResult =
@@ -21,9 +21,19 @@ export interface CoordinatorSettings {
   /** Extra blocks past timeout height before "absent" counts as definitive (indexer lag). */
   expiryMarginBlocks: number;
   alarmIntervalMs: number;
-  /** Rejected broadcasts per IP within rateLimitMs before the IP is refused. */
+  /** Request-attributable broadcast rejections per IP within failureWindowMs before the IP is refused. */
   maxFailuresPerIp: number;
+  failureWindowMs: number;
+  /** Give up on a tx still pending after this long (marked failed, slots kept: no double payout). */
+  stalePendingMs: number;
 }
+
+/**
+ * CheckTx codes caused by the faucet or the node, not by the request: they never count as a
+ * strike against the requesting IP. (sdk: 5 insufficient funds, 11 out of gas, 13 insufficient
+ * fee, 19 tx in mempool cache, 20 mempool full, 32 wrong sequence.)
+ */
+const FAUCET_SIDE_CODES = new Set([5, 11, 13, 19, 20, 32]);
 
 export const DEFAULT_SETTINGS: CoordinatorSettings = {
   rateLimitMs: 24 * 60 * 60 * 1000,
@@ -33,6 +43,15 @@ export const DEFAULT_SETTINGS: CoordinatorSettings = {
   expiryMarginBlocks: 3,
   alarmIntervalMs: 4_000,
   maxFailuresPerIp: 5,
+  failureWindowMs: 10 * 60 * 1000,
+  stalePendingMs: 30 * 60 * 1000,
+};
+
+type PendingTx = {
+  hash: string;
+  sequence: number;
+  timeout_height: number;
+  created_at: number;
 };
 
 interface QueueEntry {
@@ -89,7 +108,9 @@ export class Coordinator extends DurableObject<Env> {
 
     // Synchronous SQLite section: check-and-reserve is atomic (no await in between).
     sql.exec(`DELETE FROM slots WHERE created_at <= ?`, since);
-    const failures = sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM failures WHERE ip = ? AND created_at > ?`, ip, since).one().n;
+    const failures = sql
+      .exec<{ n: number }>(`SELECT COUNT(*) AS n FROM failures WHERE ip = ? AND created_at > ?`, ip, now - this.settings.failureWindowMs)
+      .one().n;
     if (failures >= this.settings.maxFailuresPerIp) return { kind: "limited", scope: "failures" };
     const ipKey = `ip:${assetName}:${ip}`;
     const addrKey = `addr:${assetName}:${receiver}`;
@@ -131,7 +152,8 @@ export class Coordinator extends DurableObject<Env> {
       return result ?? { kind: "busy" };
     } finally {
       this.queued--;
-      await this.ensureAlarm();
+      // Never let alarm bookkeeping replace the mint result (e.g. an already-broadcast tx hash).
+      await this.ensureAlarm().catch((error) => this.log.warn("could not arm alarm", { error: errorMessage(error) }));
     }
   }
 
@@ -149,13 +171,11 @@ export class Coordinator extends DurableObject<Env> {
     const sql = this.ctx.storage.sql;
     const since = now - this.settings.rateLimitMs;
     sql.exec(`DELETE FROM slots WHERE created_at <= ?`, since);
-    sql.exec(`DELETE FROM failures WHERE created_at <= ?`, since);
+    sql.exec(`DELETE FROM failures WHERE created_at <= ?`, now - this.settings.failureWindowMs);
     sql.exec(`DELETE FROM txs WHERE created_at <= ? AND status != 'pending'`, since);
 
     const pending = sql
-      .exec<{ hash: string; sequence: number; timeout_height: number }>(
-        `SELECT hash, sequence, timeout_height FROM txs WHERE status = 'pending' ORDER BY sequence`,
-      )
+      .exec<PendingTx>(`SELECT hash, sequence, timeout_height, created_at FROM txs WHERE status = 'pending' ORDER BY sequence`)
       .toArray();
     if (pending.length) {
       try {
@@ -168,11 +188,20 @@ export class Coordinator extends DurableObject<Env> {
     await this.ensureAlarm();
   }
 
-  private async resolvePending(pending: { hash: string; sequence: number; timeout_height: number }[]) {
+  private async resolvePending(pending: PendingTx[]) {
     const height = await this.chain.getHeight();
+    let committed: number | undefined;
     let expiredSequence: number | undefined;
     for (const tx of pending) {
-      const found = await this.chain.getTx(tx.hash); // throws on RPC error; null = not indexed
+      let found;
+      try {
+        found = await this.chain.getTx(tx.hash); // null = not indexed (yet)
+      } catch (error) {
+        // One bad lookup must not block the others; retry next tick.
+        this.log.warn("getTx failed", { hash: tx.hash, error: errorMessage(error) });
+        this.giveUpIfStale(tx);
+        continue;
+      }
       if (found && found.code === 0) {
         this.setTxStatus(tx.hash, "included");
       } else if (found) {
@@ -181,20 +210,37 @@ export class Coordinator extends DurableObject<Env> {
         this.releaseSlotsOfTx(tx.hash);
         this.log.warn("tx failed on chain", { hash: tx.hash, code: found.code });
       } else if (height > tx.timeout_height + this.settings.expiryMarginBlocks) {
-        this.setTxStatus(tx.hash, "failed");
-        this.releaseSlotsOfTx(tx.hash);
-        expiredSequence ??= tx.sequence;
-        this.log.warn("tx expired without landing", { hash: tx.hash, sequence: tx.sequence });
+        committed ??= await this.chain.getSequence();
+        if (committed <= tx.sequence) {
+          // Its sequence was never consumed and it can no longer land: definitively failed.
+          this.setTxStatus(tx.hash, "failed");
+          this.releaseSlotsOfTx(tx.hash);
+          expiredSequence ??= tx.sequence;
+          this.log.warn("tx expired without landing", { hash: tx.hash, sequence: tx.sequence });
+        } else {
+          // The sequence was consumed but the indexer cannot find the tx: it may have landed.
+          // Never free the slots on a guess; give up quietly once stale.
+          this.giveUpIfStale(tx);
+        }
+      } else {
+        this.giveUpIfStale(tx);
       }
     }
     if (expiredSequence !== undefined) {
       const failed = expiredSequence;
       await this.exclusive(async () => {
-        const committed = await this.chain.getSequence();
+        const current = await this.chain.getSequence();
         // Only rewind if the chain confirms the expired tx's sequence was never consumed.
-        if (committed <= failed) this.setSequence(committed);
+        if (current <= failed) this.setSequence(current);
       });
     }
+  }
+
+  /** Stop tracking a tx that stayed unresolvable for too long. Keeps its slots (no double payout). */
+  private giveUpIfStale(tx: PendingTx) {
+    if (this.now() - tx.created_at < this.settings.stalePendingMs) return;
+    this.setTxStatus(tx.hash, "failed");
+    this.log.error("gave up tracking tx; slots kept", { hash: tx.hash, sequence: tx.sequence });
   }
 
   // ---------------------------------------------------------------- signing
@@ -209,7 +255,7 @@ export class Coordinator extends DurableObject<Env> {
         tx = await this.chain.prepare(msg, sequence, timeoutHeight);
       } catch (error) {
         // Nothing was broadcast (simulation/sign/RPC failure before sending).
-        const expected = sequenceFromError(error);
+        const expected = expectedSequenceFromError(error);
         if (expected !== undefined && attempt === 0) {
           sequence = expected;
           this.setSequence(sequence);
@@ -231,7 +277,7 @@ export class Coordinator extends DurableObject<Env> {
           }
           this.log.warn("broadcast rejected", { code: error.code });
           this.releaseSlots(keys);
-          this.recordFailure(ip);
+          if (!FAUCET_SIDE_CODES.has(error.code)) this.recordFailure(ip);
           return { kind: "failed" };
         }
         // Ambiguous (timeout/transport): the node may have accepted it. Track it like a
@@ -315,11 +361,4 @@ export class Coordinator extends DurableObject<Env> {
       await this.ctx.storage.setAlarm(next);
     }
   }
-}
-
-function sequenceFromError(error: unknown): number | undefined {
-  const message = error instanceof Error ? error.message : String(error);
-  if (!/sequence mismatch|incorrect account sequence/i.test(message)) return undefined;
-  const match = /expected (\d+)/.exec(message);
-  return match ? Number(match[1]) : undefined;
 }

@@ -32,12 +32,39 @@ function coordinator(env: Env) {
   return env.COORDINATOR.get(env.COORDINATOR.idFromName("coordinator"));
 }
 
-const MINT_RESPONSES: Record<Exclude<MintResult["kind"], "ok">, [number, string]> = {
-  limited: [429, "Rate limit exceeded. Try again later."],
-  busy: [503, "The faucet is busy. Try again in a minute."],
-  failed: [502, "The faucet could not send the transaction. Try again later."],
-  "unknown-asset": [404, "Unknown asset."],
-};
+/**
+ * Rate-limit identity of a client: IPv4 as-is, IPv6 reduced to its /64 prefix (one subscriber
+ * usually controls a whole /64, so per-address keys would be trivially rotated).
+ */
+export function clientKey(ip: string | null): string {
+  if (!ip) return "unknown";
+  if (!ip.includes(":")) return ip;
+  const [head, tail = ""] = ip.split("::");
+  const left = head ? head.split(":") : [];
+  const right = tail ? tail.split(":") : [];
+  const groups = ip.includes("::") ? [...left, ...Array(8 - left.length - right.length).fill("0"), ...right] : left;
+  return `${groups
+    .slice(0, 4)
+    .map((g) => (parseInt(g || "0", 16) || 0).toString(16))
+    .join(":")}::/64`;
+}
+
+function mintResponse(result: MintResult, receiver: string): Response {
+  switch (result.kind) {
+    case "ok":
+      return json(200, { success: true, txHash: result.txHash, message: `Mint request for ${receiver} accepted.` });
+    case "limited":
+      return json(429, {
+        error: `Rate limit exceeded for ${result.scope === "address" ? "this address" : "this IP"}. Try again later.`,
+      });
+    case "busy":
+      return json(503, { error: "The faucet is busy. Try again in a minute." });
+    case "unknown-asset":
+      return json(404, { error: "Unknown asset." });
+    case "failed":
+      return json(502, { error: "The faucet could not send the transaction. Try again later." });
+  }
+}
 
 async function handleMint(request: Request, env: Env, assetName: string): Promise<Response> {
   if (!getAsset(assetName)) return json(404, { error: `No handler for '${assetName}'` });
@@ -55,17 +82,8 @@ async function handleMint(request: Request, env: Env, assetName: string): Promis
   if (receiver === undefined || receiver === "") return json(400, { error: "Missing 'name' or 'receiver' field." });
   if (!isTerraAddress(receiver)) return json(400, { error: "Missing or invalid 'receiver' field." });
 
-  const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
-  const result = await coordinator(env).mint(assetName, receiver, ip);
-  if (result.kind === "ok") {
-    return json(200, { success: true, txHash: result.txHash, message: `Mint request for ${receiver} accepted.` });
-  }
-  if (result.kind === "limited") {
-    const scope = result.scope === "address" ? "this address" : "this IP";
-    return json(429, { error: `Rate limit exceeded for ${scope}. Try again later.` });
-  }
-  const [status, error] = MINT_RESPONSES[result.kind];
-  return json(status, { error });
+  const ip = clientKey(request.headers.get("CF-Connecting-IP"));
+  return mintResponse(await coordinator(env).mint(assetName, receiver, ip), receiver);
 }
 
 async function handleStatus(env: Env, hash: string): Promise<Response> {
@@ -82,7 +100,13 @@ export default {
     try {
       if (mint) {
         if (request.method !== "POST") return json(405, { error: "Method not allowed." });
-        return await handleMint(request, env, decodeURIComponent(mint[1]).toLowerCase());
+        let assetName: string;
+        try {
+          assetName = decodeURIComponent(mint[1]).toLowerCase();
+        } catch {
+          return json(404, { error: "Unknown asset." });
+        }
+        return await handleMint(request, env, assetName);
       }
       if (tx) {
         if (request.method !== "GET") return json(405, { error: "Method not allowed." });

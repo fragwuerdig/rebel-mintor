@@ -88,14 +88,61 @@ describe("signing and sequences", () => {
     expect((await stub.mint("lunc", addr(1), "1.1.1.1")).kind).toBe("ok");
   });
 
-  it("an IP with too many rejected broadcasts is refused", async () => {
-    const { stub, chain } = await setup({ maxFailuresPerIp: 2 });
+  it("an IP with too many request-attributable rejections is refused for the failure window", async () => {
+    const { stub, chain, clock } = await setup({ maxFailuresPerIp: 2 });
     for (const n of [1, 2]) {
-      chain.nextBroadcastError = new BroadcastRejected(5, "nope", undefined, false);
+      chain.nextBroadcastError = new BroadcastRejected(7, "invalid address", undefined, false);
       expect(await stub.mint("usdt", addr(n), "6.6.6.6")).toEqual({ kind: "failed" });
     }
     expect(await stub.mint("usdt", addr(3), "6.6.6.6")).toEqual({ kind: "limited", scope: "failures" });
     expect((await stub.mint("usdt", addr(3), "7.7.7.7")).kind).toBe("ok");
+    clock.now += 10 * 60 * 1000 + 1;
+    expect((await stub.mint("btc", addr(4), "6.6.6.6")).kind).toBe("ok");
+  });
+
+  it("faucet-side rejections (fees, funds, mempool) never count against the IP", async () => {
+    const { stub, chain } = await setup({ maxFailuresPerIp: 1 });
+    for (const code of [5, 13, 20]) {
+      chain.nextBroadcastError = new BroadcastRejected(code, "faucet problem", undefined, false);
+      expect(await stub.mint("usdt", addr(code), "6.6.6.6")).toEqual({ kind: "failed" });
+    }
+    expect((await stub.mint("usdt", addr(1), "6.6.6.6")).kind).toBe("ok");
+  });
+
+  it("a simulate-time sequence mismatch retries at the expected sequence", async () => {
+    const { stub, chain } = await setup();
+    chain.mempoolSequence = 9;
+    const prepare = chain.prepare.bind(chain);
+    let first = true;
+    chain.prepare = async (msg, sequence, timeoutHeight) => {
+      if (first) {
+        first = false;
+        throw new Error("simulate: account sequence mismatch, expected 9, got 5: incorrect account sequence");
+      }
+      return prepare(msg, sequence, timeoutHeight);
+    };
+    expect((await stub.mint("usdt", addr(1), "1.1.1.1")).kind).toBe("ok");
+    expect(chain.broadcasts.map((x) => x.sequence)).toEqual([9]);
+  });
+
+  it("a mismatch without a parsable expected sequence falls back to the committed sequence", async () => {
+    const { stub, chain } = await setup();
+    chain.committedSequence = 7;
+    chain.mempoolSequence = 7;
+    // Local sequence starts at 7 too (lazy init), so force a stale local value first.
+    expect((await stub.mint("usdt", addr(1), "1.1.1.1")).kind).toBe("ok"); // seq 7, local -> 8
+    chain.mempoolSequence = 7; // node dropped it
+    const broadcast = chain.broadcast.bind(chain);
+    let once = true;
+    chain.broadcast = async (tx) => {
+      if (once) {
+        once = false;
+        throw new BroadcastRejected(32, "account sequence mismatch", undefined, true);
+      }
+      return broadcast(tx);
+    };
+    expect((await stub.mint("usdt", addr(2), "2.2.2.2")).kind).toBe("ok");
+    expect(chain.broadcasts.at(-1)?.sequence).toBe(7);
   });
 
   it("preparation failure (nothing broadcast) releases slots without counting a failure", async () => {
@@ -212,6 +259,50 @@ describe("inclusion tracking (alarm)", () => {
     ctx.chain.height = 500;
     await runDurableObjectAlarm(ctx.stub);
     expect(await ctx.stub.status(hash)).toEqual({ status: "pending" });
+  });
+
+  it("does not free slots when the sequence was consumed but the indexer cannot find the tx", async () => {
+    const ctx = await setup({ stalePendingMs: 60_000 });
+    const hash = await mintOne(ctx);
+    ctx.chain.committedSequence = 6; // sequence 5 consumed on chain, but getTx returns null
+    ctx.chain.height = 500;
+    await runDurableObjectAlarm(ctx.stub);
+    expect(await ctx.stub.status(hash)).toEqual({ status: "pending" });
+    expect(await ctx.stub.mint("usdt", addr(1), "11.0.0.1")).toEqual({ kind: "limited", scope: "address" });
+    ctx.clock.now += 60_001;
+    await runDurableObjectAlarm(ctx.stub);
+    expect(await ctx.stub.status(hash)).toEqual({ status: "failed" });
+    expect(await ctx.stub.mint("usdt", addr(1), "11.0.0.1")).toEqual({ kind: "limited", scope: "address" });
+  });
+
+  it("a getTx error for one tx does not block resolving the others", async () => {
+    const ctx = await setup();
+    const a = await mintOne(ctx, 1);
+    const b = await mintOne(ctx, 2);
+    ctx.chain.land(b);
+    const getTx = ctx.chain.getTx.bind(ctx.chain);
+    ctx.chain.getTx = async (hash) => {
+      if (hash === a) throw new Error("rpc hiccup");
+      return getTx(hash);
+    };
+    await runDurableObjectAlarm(ctx.stub);
+    expect(await ctx.stub.status(a)).toEqual({ status: "pending" });
+    expect(await ctx.stub.status(b)).toEqual({ status: "included" });
+  });
+
+  it("an expiry does not rewind the sequence below a tx that already landed", async () => {
+    const ctx = await setup();
+    const a = await mintOne(ctx, 1); // seq 5
+    const b = await mintOne(ctx, 2); // seq 6
+    // a lands late in a fork-free world: committed advances past both, b is absent.
+    ctx.chain.land(a);
+    ctx.chain.committedSequence = 7;
+    ctx.chain.height = 200;
+    await runDurableObjectAlarm(ctx.stub);
+    expect(await ctx.stub.status(b)).toEqual({ status: "pending" }); // consumed: no rewind, no release
+    ctx.chain.mempoolSequence = 7;
+    expect((await ctx.stub.mint("btc", addr(3), "10.0.0.3")).kind).toBe("ok");
+    expect(ctx.chain.broadcasts.at(-1)?.sequence).toBe(7);
   });
 
   it("status of an unknown hash is null", async () => {

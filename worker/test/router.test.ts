@@ -4,7 +4,7 @@ import { toBech32 } from "@cosmjs/encoding";
 import { beforeEach, describe, expect, it } from "vitest";
 import { BroadcastRejected } from "../src/chain";
 import type { Coordinator } from "../src/coordinator";
-import { isTerraAddress } from "../src/index";
+import { clientKey, isTerraAddress } from "../src/index";
 import { FakeChain } from "./fake-chain";
 
 const addr = (n: number) => toBech32("terra", new Uint8Array(20).fill(n));
@@ -74,6 +74,55 @@ describe("POST /v1/mint/:asset", () => {
     expect(text).not.toContain("insufficient");
   });
 
+  it("same address from another IP is limited per address", async () => {
+    expect((await mint("eth", { receiver: addr(8) }, { ip: "198.51.100.8" })).status).toBe(200);
+    const res = await mint("eth", { receiver: addr(8) }, { ip: "198.51.100.9" });
+    expect(res.status).toBe(429);
+    expect(await res.json()).toEqual({ error: "Rate limit exceeded for this address. Try again later." });
+  });
+
+  it("IPv6 clients in the same /64 share one rate-limit slot", async () => {
+    expect((await mint("paxg", { receiver: addr(10) }, { ip: "2001:db8:1:2::1" })).status).toBe(200);
+    expect((await mint("paxg", { receiver: addr(11) }, { ip: "2001:db8:1:2:ffff::9" })).status).toBe(429);
+    expect((await mint("paxg", { receiver: addr(12) }, { ip: "2001:db8:1:3::1" })).status).toBe(200);
+  });
+
+  it("returns 503 when the coordinator is busy", async () => {
+    const stub = env.COORDINATOR.get(env.COORDINATOR.idFromName("coordinator"));
+    await runInDurableObject(stub, (instance: Coordinator) => instance.configureForTest({ settings: { maxQueue: 0 } }));
+    const res = await mint("usdc", { receiver: addr(13) }, { ip: "198.51.100.13" });
+    expect(res.status).toBe(503);
+    await runInDurableObject(stub, (instance: Coordinator) => instance.configureForTest({ settings: { maxQueue: 20 } }));
+  });
+
+  it("an unexpected coordinator error is a 500 without details", async () => {
+    chain.prepareError = undefined;
+    const stub = env.COORDINATOR.get(env.COORDINATOR.idFromName("coordinator"));
+    // DO RPC refuses instance-level overrides, so the call itself fails inside the coordinator:
+    // exactly the "unexpected coordinator error" path the router must turn into a bare 500.
+    await runInDurableObject(stub, (instance: Coordinator) => {
+      Object.defineProperty(instance, "mint", {
+        configurable: true,
+        value: async () => {
+          throw new Error("secret-ish internal detail");
+        },
+      });
+    });
+    try {
+      const res = await mint("usdc", { receiver: addr(14) }, { ip: "198.51.100.14" });
+      expect(res.status).toBe(500);
+      expect(await res.text()).not.toContain("secret-ish");
+    } finally {
+      await runInDurableObject(stub, (instance: Coordinator) => {
+        delete (instance as unknown as Record<string, unknown>).mint;
+      });
+    }
+  });
+
+  it("a malformed percent-encoded asset is a 404, not a 500", async () => {
+    expect((await mint("%E0%A4%A", { receiver: addr(15) })).status).toBe(404);
+  });
+
   it("GET on the mint route is 405", async () => {
     expect((await mint("usdt", undefined, { method: "GET" })).status).toBe(405);
   });
@@ -95,6 +144,16 @@ describe("GET /v1/tx/:hash", () => {
 
   it("other paths are 404", async () => {
     expect((await SELF.fetch("https://faucet.test/v2/whatever")).status).toBe(404);
+  });
+});
+
+describe("clientKey", () => {
+  it("keeps IPv4, reduces IPv6 to its /64 and handles a missing header", () => {
+    expect(clientKey("203.0.113.7")).toBe("203.0.113.7");
+    expect(clientKey("2001:0db8:0001:0002:0000:0000:0000:0001")).toBe("2001:db8:1:2::/64");
+    expect(clientKey("2001:db8::1")).toBe("2001:db8:0:0::/64");
+    expect(clientKey("::1")).toBe("0:0:0:0::/64");
+    expect(clientKey(null)).toBe("unknown");
   });
 });
 
