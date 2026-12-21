@@ -1,20 +1,22 @@
 #!/usr/bin/env node
 // Deploys the faucet: the Worker (API) and the Pages project (UI).
 // Asks for what it does not know yet:
-//   - the hostname, stored in worker/.deploy.env (gitignored, so the public
-//     repository never names the production domain);
-//   - the faucet mnemonic, when the Worker has no MNEMONIC secret yet. It is
-//     read without echo, checked against the BIP39 wordlist and checksum, its
-//     address is shown for confirmation, and it is uploaded together with the
-//     Worker version. It is never printed or kept on disk after the deploy.
+//   - the Cloudflare account (only when the login has several) and the faucet
+//     hostname, both stored in worker/.deploy.env (gitignored, so the public
+//     repository never names them);
+//   - the faucet mnemonic, when the Worker does not exist yet or with
+//     --rotate-mnemonic. It is read without echo, checked against the BIP39
+//     wordlist and checksum, its address is shown for confirmation, and it is
+//     uploaded together with the Worker version. It is never printed; the
+//     upload file lives on tmpfs where available and is removed on every exit.
 //
 //   node scripts/deploy.mjs                    # API and UI
 //   node scripts/deploy.mjs --backend-only     # API only
-//   node scripts/deploy.mjs --reconfigure      # ask for the hostname again
+//   node scripts/deploy.mjs --reconfigure      # ask for account and hostname again
 //   node scripts/deploy.mjs --rotate-mnemonic  # replace the MNEMONIC secret
 //   node scripts/deploy.mjs --verify-only      # only check that the site answers
 //
-// FAUCET_HOST in the environment overrides worker/.deploy.env.
+// FAUCET_HOST and CLOUDFLARE_ACCOUNT_ID in the environment override worker/.deploy.env.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -42,6 +44,11 @@ export function isValidHostname(host) {
     return labels.every((l) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(l)) && !/^\d+$/.test(labels.at(-1));
 }
 
+/** A Cloudflare account ID: 32 lower-case hex characters. */
+export function isValidAccountId(id) {
+    return typeof id === 'string' && /^[0-9a-f]{32}$/.test(id);
+}
+
 /** Accepts a pasted URL or hostname and returns the bare lower-case hostname. */
 export function normalizeHost(input) {
     let host = String(input ?? '').trim().toLowerCase();
@@ -53,21 +60,47 @@ export function routeFor(host) {
     return `${host}/v1/*`;
 }
 
-/** Reads FAUCET_HOST from the .deploy.env text; null when absent or invalid. */
+/** Reads FAUCET_HOST and CLOUDFLARE_ACCOUNT_ID from .deploy.env text; invalid or absent values are null. */
 export function parseDeployEnv(text) {
+    const values = {};
     for (const line of String(text ?? '').split('\n')) {
-        const match = /^\s*FAUCET_HOST\s*=\s*"?([^"\s#]*)"?\s*(?:#.*)?$/.exec(line);
-        if (match) return isValidHostname(match[1]) ? match[1] : null;
+        const match = /^\s*([A-Z_]+)\s*=\s*"?([^"\s#]*)"?\s*(?:#.*)?$/.exec(line);
+        if (match) values[match[1]] = match[2];
     }
-    return null;
+    return {
+        host: isValidHostname(values.FAUCET_HOST) ? values.FAUCET_HOST : null,
+        accountId: isValidAccountId(values.CLOUDFLARE_ACCOUNT_ID) ? values.CLOUDFLARE_ACCOUNT_ID : null,
+    };
 }
 
-export function formatDeployEnv(host) {
+export function formatDeployEnv({ host, accountId }) {
     return (
-        '# Written by scripts/deploy.mjs. Gitignored: the production hostname stays out of the repository.\n' +
-        '# Delete this file or run the deploy with --reconfigure to change it.\n' +
+        '# Written by scripts/deploy.mjs. Gitignored: the production hostname and account stay out of the repository.\n' +
+        '# Delete this file or run the deploy with --reconfigure to change them.\n' +
+        (accountId ? `CLOUDFLARE_ACCOUNT_ID=${accountId}\n` : '') +
         `FAUCET_HOST=${host}\n`
     );
+}
+
+/**
+ * Interprets `wrangler secret list --format json`: 'present' or 'absent' when the
+ * listing worked, 'no-worker' when the Worker does not exist yet, 'unknown' otherwise.
+ */
+export function classifySecretList({ status, stdout, stderr }) {
+    if (status === 0) {
+        try {
+            const list = JSON.parse(stdout);
+            if (Array.isArray(list)) return list.some((s) => s?.name === 'MNEMONIC') ? 'present' : 'absent';
+        } catch {
+            return 'unknown';
+        }
+        return 'unknown';
+    }
+    const text = `${stdout}\n${stderr}`;
+    if (/Worker "[^"]*" not found|\[code: 10007\]|workers?\.api\.error\.script_not_found/i.test(text)) {
+        return 'no-worker';
+    }
+    return 'unknown';
 }
 
 export function normalizeMnemonic(input) {
@@ -127,8 +160,16 @@ async function confirm(question, defaultYes = false) {
     return answer === '' ? defaultYes : answer === 'y' || answer === 'yes';
 }
 
+// Set once the account is known, so every wrangler call targets the same account.
+let accountEnv = {};
+
 function run(cmd, args, { cwd = root, capture = false } = {}) {
-    const r = spawnSync(cmd, args, { cwd, encoding: 'utf8', stdio: capture ? ['ignore', 'pipe', 'pipe'] : 'inherit' });
+    const r = spawnSync(cmd, args, {
+        cwd,
+        encoding: 'utf8',
+        env: { ...process.env, ...accountEnv },
+        stdio: capture ? ['ignore', 'pipe', 'pipe'] : 'inherit',
+    });
     return { status: r.status ?? 1, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
 }
 
@@ -141,6 +182,14 @@ function fail(message) {
 
 function requireTty(what) {
     if (!process.stdin.isTTY) fail(`${what} is needed, but stdin is not a terminal. Run the deploy interactively.`);
+}
+
+function readDeployEnv() {
+    return existsSync(DEPLOY_ENV) ? parseDeployEnv(readFileSync(DEPLOY_ENV, 'utf8')) : { host: null, accountId: null };
+}
+
+function saveDeployEnv(values) {
+    writeFileSync(DEPLOY_ENV, formatDeployEnv(values));
 }
 
 // ---------- steps ----------
@@ -157,47 +206,80 @@ async function preflight() {
     if (!(await confirm('Deploy anyway?'))) fail('aborted.');
 }
 
+function whoami() {
+    const r = wrangler(['whoami', '--json'], { capture: true });
+    if (r.status !== 0) return null;
+    try {
+        return JSON.parse(r.stdout);
+    } catch {
+        return null;
+    }
+}
+
 function ensureLogin() {
-    if (wrangler(['whoami'], { capture: true }).status === 0) return;
+    let me = whoami();
+    if (me?.loggedIn) return me;
     console.log('Not logged in to Cloudflare. Starting `wrangler login`...');
     if (wrangler(['login']).status !== 0) fail('Cloudflare login failed.');
+    me = whoami();
+    if (!me?.loggedIn) fail('still not logged in to Cloudflare.');
+    return me;
+}
+
+/** Picks the Cloudflare account: environment, saved choice, the only one, or asks. */
+async function resolveAccount(me, { reconfigure }) {
+    const accounts = (me.accounts ?? []).filter((a) => isValidAccountId(a.id));
+    const known = (id) => accounts.some((a) => a.id === id);
+    const fromEnv = process.env.CLOUDFLARE_ACCOUNT_ID;
+    if (fromEnv) {
+        if (!known(fromEnv)) fail('CLOUDFLARE_ACCOUNT_ID is not one of the accounts this login can use.');
+        return fromEnv;
+    }
+    if (accounts.length === 0) fail('this Cloudflare login has no accounts.');
+    const saved = readDeployEnv().accountId;
+    if (!reconfigure && saved && known(saved)) return saved;
+    if (accounts.length === 1) return accounts[0].id;
+    requireTty('The Cloudflare account');
+    console.log('\nThis login can use several Cloudflare accounts. Which one holds the faucet?');
+    accounts.forEach((a, i) => console.log(`  ${i + 1}) ${a.name}`));
+    for (;;) {
+        const n = Number((await ask(`Account [1-${accounts.length}]: `)).trim());
+        if (Number.isInteger(n) && n >= 1 && n <= accounts.length) return accounts[n - 1].id;
+    }
 }
 
 export async function resolveHost({ reconfigure }) {
     const fromEnv = process.env.FAUCET_HOST && normalizeHost(process.env.FAUCET_HOST);
     if (fromEnv) {
         if (!isValidHostname(fromEnv)) fail(`FAUCET_HOST '${process.env.FAUCET_HOST}' is not a valid hostname.`);
+        console.log(`Using FAUCET_HOST from the environment: ${fromEnv}`);
         return fromEnv;
     }
-    if (!reconfigure && existsSync(DEPLOY_ENV)) {
-        const saved = parseDeployEnv(readFileSync(DEPLOY_ENV, 'utf8'));
-        if (saved) return saved;
-        console.log(`${DEPLOY_ENV} has no valid FAUCET_HOST; asking again.`);
-    }
+    const saved = readDeployEnv().host;
+    if (!reconfigure && saved) return saved;
     requireTty('The faucet hostname');
     console.log('\nThe faucet runs on one hostname: the UI at /, the API at /v1/*.');
-    console.log('Its zone must be in your Cloudflare account (e.g. faucet.example.com in example.com).');
+    console.log('Its zone must be in the chosen Cloudflare account (e.g. faucet.example.com in example.com).');
     for (;;) {
         const host = normalizeHost(await ask('Faucet hostname: '));
         if (!isValidHostname(host)) {
             console.log(`'${host}' is not a valid hostname. Example: faucet.example.com`);
             continue;
         }
-        if (!(await confirm(`Use ${host} (API route ${routeFor(host)})?`, true))) continue;
-        writeFileSync(DEPLOY_ENV, formatDeployEnv(host));
-        console.log(`Saved to worker/.deploy.env.`);
-        return host;
+        if (await confirm(`Use ${host} (API route ${routeFor(host)})?`, true)) return host;
     }
 }
 
-function hasMnemonicSecret() {
-    const r = wrangler(['secret', 'list', '--format', 'json'], { capture: true });
-    if (r.status !== 0) return false; // typically: the Worker does not exist yet
-    try {
-        return JSON.parse(r.stdout).some((s) => s.name === 'MNEMONIC');
-    } catch {
-        return false;
+/** 'present', 'no-worker' or 'absent'; aborts when the state cannot be determined. */
+function mnemonicSecretState() {
+    const state = classifySecretList(wrangler(['secret', 'list', '--format', 'json'], { capture: true }));
+    if (state === 'unknown') {
+        fail(
+            'could not determine whether the Worker has its MNEMONIC secret (wrangler secret list failed). ' +
+                'Check the login and account, or pass --rotate-mnemonic to set it deliberately.'
+        );
     }
+    return state;
 }
 
 async function deriveAddress(words) {
@@ -217,10 +299,10 @@ async function deriveAddress(words) {
 }
 
 /** Asks for the mnemonic until it is valid and confirmed; returns the words. */
-export async function askMnemonic() {
+export async function askMnemonic(reason) {
     requireTty('The faucet mnemonic');
     const wordlist = loadWordlist();
-    console.log('\nThe Worker needs the faucet wallet mnemonic (MNEMONIC secret).');
+    console.log(`\n${reason}`);
     console.log('Input is hidden. It goes only to Cloudflare, never to the repository or the log.');
     for (;;) {
         const words = normalizeMnemonic(await askHidden('Mnemonic: '));
@@ -236,32 +318,45 @@ export async function askMnemonic() {
     }
 }
 
+/** Temp dir for the secret upload: tmpfs (RAM) when available, removed on every exit path. */
+export function makeSecretDir() {
+    const base = existsSync('/dev/shm') ? '/dev/shm' : tmpdir();
+    const dir = mkdtempSync(join(base, 'faucet-deploy-'));
+    const cleanup = () => rmSync(dir, { recursive: true, force: true });
+    const onSignal = (signal) => {
+        cleanup();
+        process.exit(signal === 'SIGINT' ? 130 : 143);
+    };
+    process.on('exit', cleanup);
+    for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(s, onSignal);
+    return {
+        dir,
+        dispose() {
+            cleanup();
+            process.removeListener('exit', cleanup);
+            for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.removeListener(s, onSignal);
+        },
+    };
+}
+
 function deployWorker(host, words) {
     const args = ['deploy', '--route', routeFor(host)];
-    let secretDir = null;
-    const cleanup = () => {
-        if (secretDir) rmSync(secretDir, { recursive: true, force: true });
-        secretDir = null;
-    };
-    const onSignal = () => {
-        cleanup();
-        process.exit(130);
-    };
-    if (words) {
-        // Uploaded with the Worker version, so it never runs without the secret.
-        secretDir = mkdtempSync(join(tmpdir(), 'faucet-deploy-'));
-        const file = join(secretDir, 'secrets.json');
-        writeFileSync(file, JSON.stringify({ MNEMONIC: words.join(' ') }), { mode: 0o600 });
-        args.push('--secrets-file', file);
-        process.once('SIGINT', onSignal);
-    }
+    let secret = null;
+    let status;
     try {
+        if (words) {
+            // Uploaded with the Worker version, so it never runs without the secret.
+            secret = makeSecretDir();
+            const file = join(secret.dir, 'secrets.json');
+            writeFileSync(file, JSON.stringify({ MNEMONIC: words.join(' ') }), { mode: 0o600 });
+            args.push('--secrets-file', file);
+        }
         console.log(`\nDeploying the API to ${routeFor(host)}...`);
-        if (wrangler(args).status !== 0) fail('Worker deploy failed.');
+        status = wrangler(args).status;
     } finally {
-        cleanup();
-        process.removeListener('SIGINT', onSignal);
+        secret?.dispose();
     }
+    if (status !== 0) fail('Worker deploy failed.');
 }
 
 function deployUi() {
@@ -306,20 +401,40 @@ async function main() {
     const unknown = [...flags].filter((f) => !known.includes(f));
     if (unknown.length) fail(`unknown option ${unknown.join(' ')}. Options: ${known.join(' ')}`);
     const backendOnly = flags.has('--backend-only');
+    const reconfigure = flags.has('--reconfigure');
 
     if (flags.has('--verify-only')) {
-        const host = await resolveHost({ reconfigure: false });
+        const host = process.env.FAUCET_HOST ? normalizeHost(process.env.FAUCET_HOST) : readDeployEnv().host;
+        if (!host || !isValidHostname(host)) fail('no hostname yet: run npm run deploy first, or set FAUCET_HOST.');
         await verify(host, { backendOnly });
         return;
     }
 
     await preflight();
-    ensureLogin();
-    const host = await resolveHost({ reconfigure: flags.has('--reconfigure') });
+    const me = ensureLogin();
+    const accountId = await resolveAccount(me, { reconfigure });
+    accountEnv = { CLOUDFLARE_ACCOUNT_ID: accountId };
+    const host = await resolveHost({ reconfigure });
+    if (!process.env.FAUCET_HOST && !process.env.CLOUDFLARE_ACCOUNT_ID) {
+        const saved = readDeployEnv();
+        if (saved.host !== host || saved.accountId !== accountId) {
+            saveDeployEnv({ host, accountId });
+            console.log('Saved account and hostname to worker/.deploy.env.');
+        }
+    }
 
     let words = null;
-    if (flags.has('--rotate-mnemonic') || !hasMnemonicSecret()) words = await askMnemonic();
-    else console.log('MNEMONIC secret is already set on the Worker (use --rotate-mnemonic to replace it).');
+    if (flags.has('--rotate-mnemonic')) {
+        words = await askMnemonic('Replacing the faucet wallet mnemonic (MNEMONIC secret).');
+    } else {
+        const state = mnemonicSecretState();
+        if (state === 'present') {
+            console.log('MNEMONIC secret is already set on the Worker (use --rotate-mnemonic to replace it).');
+        } else {
+            const why = state === 'no-worker' ? 'First deploy: the Worker does not exist yet.' : 'The Worker has no MNEMONIC secret.';
+            words = await askMnemonic(`${why} It needs the faucet wallet mnemonic.`);
+        }
+    }
 
     deployWorker(host, words);
     words = null;

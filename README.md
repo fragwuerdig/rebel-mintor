@@ -48,8 +48,9 @@ npm run deploy
 The script deploys the API (Worker) and then the UI (Pages project `rebel-mintor-ui`). Along the way it asks for anything it does not know yet:
 
 - **Cloudflare login.** It runs `wrangler login` if you are not logged in.
-- **Hostname,** for example `faucet.example.com`, on the first run. It is stored in `worker/.deploy.env` (gitignored), so the public repository never names the production domain. The API goes to `<host>/v1/*`, and the UI is served on the same host. Change it with `npm run deploy -- --reconfigure`, or set `FAUCET_HOST` for one run.
-- **Faucet mnemonic,** when the Worker has no `MNEMONIC` secret yet. Input is hidden and checked against the BIP39 wordlist and checksum. The script then shows the wallet address (`m/44'/330'/0'/0/0`) for you to confirm before uploading it with the Worker version. It is never printed or kept after the deploy. Replace it with `npm run deploy -- --rotate-mnemonic`.
+- **Cloudflare account,** only when your login has more than one.
+- **Hostname,** for example `faucet.example.com`, on the first run. Account and hostname are stored in `worker/.deploy.env` (gitignored), so the public repository never names them. The API goes to `<host>/v1/*`, and the UI is served on the same host. Change both with `npm run deploy -- --reconfigure`, or set `FAUCET_HOST` or `CLOUDFLARE_ACCOUNT_ID` for one run.
+- **Faucet mnemonic,** on the first deploy (the Worker does not exist yet). Input is hidden and checked against the BIP39 wordlist and checksum. The script then shows the wallet address (`m/44'/330'/0'/0/0`) for you to confirm before uploading it with the Worker version. It is never printed, and the upload file lives in memory (`/dev/shm`) and is removed on every exit. Replace it with `npm run deploy -- --rotate-mnemonic`. If the script cannot tell whether the secret is set, it stops instead of asking.
 
 At the end, the script checks that `https://<host>/` serves the UI and `https://<host>/v1/...` answers with JSON from the Worker.
 

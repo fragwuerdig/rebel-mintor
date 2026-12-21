@@ -50,7 +50,7 @@ For the faucet mnemonic:
 
 1. Create a new `rebel-2` wallet and fund it.
 2. Move the remaining funds out of the exposed wallet.
-3. Deploy with the new mnemonic: `npm run deploy:backend -- --rotate-mnemonic`. The script asks for it, shows its address for confirmation and uploads it with the Worker version.
+3. Deploy with the new mnemonic: `npm run deploy:backend -- --rotate-mnemonic`. The script asks for it, shows its address for confirmation and uploads it with the Worker version. Do not roll the Worker back to a version from before the rotation afterwards: older versions still carry the old mnemonic.
 4. Update `worker/.dev.vars` locally.
 
 For any other credential, revoke and reissue it at its issuer.
