@@ -15,7 +15,17 @@ updates:
           day: monday
       open-pull-requests-limit: 10
       assignees: [fragwuerdig]
+      ignore:
+          # typescript-eslint supports TypeScript only below 6.1, so a
+          # TypeScript major breaks lint. Remove this once it supports 7.
+          - dependency-name: typescript
+            update-types: ['version-update:semver-major']
       groups:
+          # cosmjs packages must move in lockstep (mixed versions break the
+          # Worker's types), and 0.x minors are breaking: transaction signing
+          # lives here, so they come as their own pull request.
+          cosmjs:
+              patterns: ['@cosmjs/*', 'cosmjs-types']
           npm-minor-patch:
               applies-to: version-updates
               update-types: [minor, patch]
