@@ -1,25 +1,26 @@
 import { useState } from 'react';
-import { Box, Button, MenuItem, Select, TextField, Typography, FormControl, InputLabel } from '@mui/material';
+import { Box, Button, MenuItem, Select, TextField, Typography, FormControl, InputLabel, Link } from '@mui/material';
 import { fromBech32 } from "@cosmjs/encoding";
+import { explorerTxUrl, pollTxStatus } from './txStatus';
 
 const assets = ['lunc', 'juris', 'eth', 'usdt', 'usdc', 'btc', 'paxg'];
-const API_URL = import.meta.env.VITE_API_URL;
 
 const isValidAddress = (address: string, prefix: string): boolean => {
     try {
-        const decoded = fromBech32(address);
+        // Explicit limit: cosmjs 0.38's default (Infinity) is rejected by @scure/base >= 2.x.
+        const decoded = fromBech32(address, 90);
         if (!decoded) {
             return false;
         }
         return decoded.prefix === prefix;
-    } catch (e) {
+    } catch {
         return false;
     }
 }
 
-const mintAsset = async (asset: string, address: string) => {
-    let assetLower = asset.toLowerCase();
-    const response = await fetch(`${API_URL}/v1/mint/${assetLower}`, {
+const mintAsset = async (asset: string, address: string): Promise<{ txHash: string }> => {
+    const assetLower = asset.toLowerCase();
+    const response = await fetch(`/v1/mint/${assetLower}`, {
         method: 'POST',
         headers: {
             'Content-Type': 'application/json',
@@ -28,8 +29,8 @@ const mintAsset = async (asset: string, address: string) => {
     });
 
     if (!response.ok) {
-        let obj = await response.json();
-        throw new Error('Faucet request failed: ' + (obj.error || 'Unknown error'));
+        const obj = await response.json().catch(() => ({}));
+        throw new Error('Faucet request failed: ' + (obj.error || `HTTP ${response.status}`));
     }
 
     return response.json();
@@ -39,6 +40,7 @@ export default function MintForm() {
     const [asset, setAsset] = useState<string>('');
     const [address, setAddress] = useState<string>('');
     const [result, setResult] = useState<string | null>(null);
+    const [txHash, setTxHash] = useState<string | null>(null);
     const [loading, setLoading] = useState(false);
 
     const handleSubmit = async () => {
@@ -52,14 +54,20 @@ export default function MintForm() {
             return;
         }
 
+        setTxHash(null);
         try {
             setLoading(true);
-            const res = await mintAsset(asset, address);
-            setResult(`✅ Success: ${JSON.stringify(res.message)}`);
-        } catch (err: any) {
-            setResult(`❌ Error: ${err.message}`);
-        } finally {
+            const { txHash } = await mintAsset(asset, address);
+            setTxHash(txHash);
+            setResult('⏳ Submitted, waiting for the transaction to land…');
+            const outcome = await pollTxStatus(txHash);
+            if (outcome === 'included') setResult('✅ Confirmed: tokens are on their way to your wallet.');
+            else if (outcome === 'failed') setResult('❌ The transaction did not go through. You can request again.');
+            else setResult('⌛ Still pending. Check the explorer link for the latest state.');
+        } catch (err: unknown) {
+            setResult(`❌ Error: ${err instanceof Error ? err.message : String(err)}`);
             setTimeout(() => setResult(null), 6000);
+        } finally {
             setLoading(false);
         }
     };
@@ -98,6 +106,15 @@ export default function MintForm() {
             {result && (
                 <Typography variant="body2" sx={{ mt: 2 }}>
                     {result}
+                </Typography>
+            )}
+
+            {txHash && (
+                <Typography variant="body2" sx={{ wordBreak: 'break-all' }}>
+                    Tx:{' '}
+                    <Link href={explorerTxUrl(txHash)} target="_blank" rel="noopener noreferrer">
+                        {txHash}
+                    </Link>
                 </Typography>
             )}
         </Box>
