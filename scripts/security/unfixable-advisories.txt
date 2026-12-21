@@ -1,0 +1,12 @@
+# Reviewed High/Critical advisories that stay in the lockfile, either because
+# no fixed version exists or because the fix is deliberately deferred.
+#
+# This file is the record. Two copies change in the same PR and are checked
+# against it by scripts/security/exceptions-sync.test.mjs:
+#   - allow-ghsas in .github/dependency-review-config.yml (GHSA ID)
+#   - scripts/security/trivyignore (the ID Trivy reports, with an exp: date)
+#
+# Format, one advisory per line:
+#   GHSA-ID|CVE-ID or -|package|reason and reachability|review-by (YYYY-MM-DD)
+# Re-check every entry against `npm audit` on each Dependabot cycle and remove
+# it once the dependency chain can take the fix.
