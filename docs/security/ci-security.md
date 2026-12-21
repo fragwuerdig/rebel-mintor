@@ -14,7 +14,7 @@ This document covers what runs on every push and pull request, what runs every n
 
 | When | Workflow / job | Blocks on |
 |---|---|---|
-| Every PR and every push to `main` | `ci.yml` / `build` | `npm ci`, then lint (type-aware Oxlint; warnings fail), typecheck, build and unit tests for both workspaces (`worker`, `ui`), and the security-script tests (`npm run test:security`, including the exception-list sync check). The Worker build is `wrangler deploy --dry-run`, which needs no credentials |
+| Every PR and every push to `main` | `ci.yml` / `build` | `npm ci`, then lint (type-aware Oxlint; warnings fail; first checks that `tsc` and Oxlint use the same TypeScript major), typecheck, build and unit tests for both workspaces (`worker`, `ui`), and the security-script tests (`npm run test:security`, including the exception-list sync check). The Worker build is `wrangler deploy --dry-run`, which needs no credentials |
 | Every PR and every push to `main` | `ci.yml` / `secrets` | Any secret or seed phrase in the pushed commits (sanitized output) |
 | Every PR | `ci.yml` / `dependency-review` | A High or Critical advisory on a dependency the PR adds or changes (runtime and development scopes), unless the advisory is a reviewed exception |
 | Nightly on `main` (and manual dispatch) | `security-nightly.yml` / `deps` | Fixable High or Critical advisories in the root lockfile, which covers both workspaces (Trivy, devDependencies included). A first, non-blocking step lists all of them, including unfixable ones and reviewed exceptions |
