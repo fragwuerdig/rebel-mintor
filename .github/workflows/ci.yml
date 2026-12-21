@@ -1,0 +1,113 @@
+name: CI
+
+# Lint, typecheck, build and unit-test both workspaces (ui, worker) on every
+# push and pull request, gate pull requests on High or Critical advisories they
+# introduce, and scan pushed commits for secrets and seed phrases.
+# See docs/security/ci-security.md.
+#
+# This repository is public: logs and check output are world-readable. Secret
+# scans print only detector, file, line and commit (scan-secrets.sh), never the
+# secret. Never add pull_request_target here, and never give a job Cloudflare
+# credentials: deploys stay manual.
+
+on:
+    pull_request:
+    push:
+        branches: [main]
+
+permissions:
+    contents: read
+
+concurrency:
+    # Pull requests share a group per PR so a new push cancels the stale run.
+    # Pushes get a unique group (run_id): a queued push run is never replaced
+    # by a newer one, so every pushed commit gets its secret scan.
+    group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+    TOOLS_DIR: ${{ github.workspace }}/../tools
+
+jobs:
+    build:
+        name: build
+        runs-on: ubuntu-latest
+        timeout-minutes: 15
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+              with:
+                  node-version-file: .nvmrc
+                  cache: npm
+            - name: Install
+              run: npm ci
+            - name: Lint (worker, ui)
+              run: npm run lint
+            - name: Typecheck (worker, ui)
+              run: npm run typecheck
+            - name: Build (ui bundle, worker dry-run bundle)
+              run: npm run build
+            - name: Unit tests (worker, ui)
+              run: npm test
+            - name: Test security scripts and exception lists
+              run: npm run test:security
+
+    secrets:
+        name: secrets
+        runs-on: ubuntu-latest
+        timeout-minutes: 15
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  fetch-depth: 0
+                  persist-credentials: false
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+              with:
+                  node-version-file: .nvmrc
+            - name: Install TruffleHog (pinned, checksum-verified)
+              run: scripts/security/install-tool.sh trufflehog "$TOOLS_DIR"
+            - name: Scan pushed commits for secrets and seed phrases
+              env:
+                  EVENT: ${{ github.event_name }}
+                  BASE_REF: ${{ github.base_ref }}
+                  PR_HEAD: ${{ github.event.pull_request.head.sha }}
+                  BEFORE: ${{ github.event.before }}
+                  AFTER: ${{ github.sha }}
+              run: |
+                  if [ "$EVENT" = "pull_request" ]; then
+                      head="$PR_HEAD"
+                      since="$(git merge-base "origin/$BASE_REF" "$head")"
+                  else
+                      head="$AFTER"
+                      if [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] \
+                          && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+                          since="$BEFORE"
+                      else
+                          # New branch, force push or unreachable BEFORE: the
+                          # pushed range is unknown, so scan the full history.
+                          echo "Push range unknown; scanning full history."
+                          exec scripts/security/scan-secrets.sh --all
+                      fi
+                  fi
+                  echo "Scanning $since..$head"
+                  if [ "$since" = "$head" ]; then
+                      echo "No new commits to scan."
+                      exit 0
+                  fi
+                  scripts/security/scan-secrets.sh --range "$since" "$head"
+
+    dependency-review:
+        name: dependency-review
+        if: github.event_name == 'pull_request'
+        runs-on: ubuntu-latest
+        timeout-minutes: 10
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+              with:
+                  config-file: ./.github/dependency-review-config.yml
+                  show-patched-versions: true

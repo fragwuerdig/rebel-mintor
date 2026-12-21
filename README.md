@@ -55,6 +55,10 @@ Notes:
 - `MNEMONIC` must never be committed or logged. `worker/.dev.vars` is gitignored.
 - `workers_dev` is disabled, so the API is only reachable through your domain route.
 
+### CI and security
+
+Every push and pull request runs lint, typecheck, build and unit tests for both workspaces, plus a secret and seed-phrase scan; pull requests also get a dependency review. A nightly workflow scans dependencies and the full Git history. `npm install` activates a pre-push hook that blocks secrets and seed phrases locally. Details, the secret-response procedure and the one-time repository settings: [`docs/security/ci-security.md`](docs/security/ci-security.md).
+
 ### Migrating from the Docker setup
 
 This repo used to ship as two Docker images (Express backend + nginx UI from `rebel-mintor-ui`). Both are replaced by the Cloudflare setup above. The UI's history now lives under `ui/`, and the `rebel-mintor-ui` repository can be archived.

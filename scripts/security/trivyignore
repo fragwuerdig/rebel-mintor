@@ -1,0 +1,3 @@
+# Trivy ignore list. Passed explicitly with --ignorefile; a .trivyignore in the
+# checkout is never read. Every entry mirrors scripts/security/unfixable-advisories.txt
+# (exceptions-sync.test.mjs enforces this) and carries an expiry date.

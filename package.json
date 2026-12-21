@@ -9,12 +9,15 @@
     "worker"
   ],
   "scripts": {
-    "build": "npm run build -w ui",
+    "build": "npm run build -w ui && npm run build -w worker",
+    "lint": "npm run lint -w worker && npm run lint -w ui",
     "test": "npm test -w worker && npm test -w ui",
+    "test:security": "node --test 'scripts/security/*.test.mjs'",
     "dev": "concurrently -k -n worker,ui -c yellow,cyan \"npm run dev -w worker\" \"npm run dev -w ui\"",
     "deploy:backend": "npm run deploy -w worker",
     "deploy:ui": "npm run deploy -w ui",
-    "typecheck": "npm run typecheck -w worker && npm run build -w ui"
+    "typecheck": "npm run typecheck -w worker && npm exec -w ui -- tsc -b",
+    "prepare": "git rev-parse --is-inside-work-tree >/dev/null 2>&1 && git config core.hooksPath .githooks || true"
   },
   "devDependencies": {
     "concurrently": "^10.1.0"

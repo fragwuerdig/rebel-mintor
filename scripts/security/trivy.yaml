@@ -1,0 +1,4 @@
+# Trivy configuration for CI. Passed explicitly with --config so that a
+# trivy.yaml added at the repository root by a pull request cannot change what
+# the gate sees. Keep scan options on the command line in the workflows.
+{}

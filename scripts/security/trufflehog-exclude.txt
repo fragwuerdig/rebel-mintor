@@ -1,0 +1,4 @@
+# Paths TruffleHog and the mnemonic scan skip (one regular expression per
+# line). Only generated files and vendored third-party assets belong here.
+# The lockfile pattern also covers ui/package-lock.json in imported history.
+(^|/)package-lock\.json$

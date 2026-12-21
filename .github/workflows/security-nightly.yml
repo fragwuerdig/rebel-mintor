@@ -1,0 +1,94 @@
+name: Security nightly
+
+# Scans main every night: npm dependencies of both workspaces (Trivy, root
+# lockfile), the full Git history for secrets and seed phrases (TruffleHog plus
+# scan-mnemonics.mjs) and the pinned Node.js major (end-of-life). Each check
+# is its own job so a secret finding is not hidden behind routine CVE churn.
+# Findings are not posted as issues (this repository is public): a failing run
+# triggers GitHub's failure email, and details live in the private Dependabot
+# and secret-scanning alerts. See docs/security/ci-security.md.
+#
+# GitHub disables scheduled workflows after 60 days without repository
+# activity; re-enable this workflow from the Actions tab when that happens.
+
+on:
+    schedule:
+        - cron: '23 3 * * *'
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+concurrency:
+    group: security-nightly
+    cancel-in-progress: false
+
+env:
+    TOOLS_DIR: ${{ github.workspace }}/../tools
+    # Explicit config and ignore file: a trivy.yaml or .trivyignore in the
+    # checkout is never read.
+    TRIVY_FLAGS: --config scripts/security/trivy.yaml --ignorefile scripts/security/trivyignore
+
+jobs:
+    deps:
+        name: deps
+        runs-on: ubuntu-latest
+        timeout-minutes: 20
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  ref: main
+                  persist-credentials: false
+            - name: Install Trivy (pinned, checksum-verified)
+              run: scripts/security/install-tool.sh trivy "$TOOLS_DIR"
+            - name: Date for the vulnerability DB cache
+              id: date
+              run: echo "day=$(date -u +%Y-%m-%d)" >>"$GITHUB_OUTPUT"
+            - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: ~/.cache/trivy
+                  key: trivy-db-${{ steps.date.outputs.day }}
+                  restore-keys: trivy-db-
+            # Informational: every High/Critical advisory, including those
+            # without a fix and the reviewed exceptions in trivyignore.
+            - name: List all High/Critical advisories (not blocking)
+              run: |
+                  trivy fs $TRIVY_FLAGS --scanners vuln --include-dev-deps \
+                      --severity HIGH,CRITICAL --exit-code 0 --ignorefile /dev/null .
+            - name: Fail on fixable High/Critical advisories
+              run: |
+                  trivy fs $TRIVY_FLAGS --scanners vuln --include-dev-deps \
+                      --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 .
+
+    secrets-history:
+        name: secrets-history
+        runs-on: ubuntu-latest
+        timeout-minutes: 20
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  ref: main
+                  fetch-depth: 0
+                  persist-credentials: false
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+              with:
+                  node-version-file: .nvmrc
+            - name: Install TruffleHog (pinned, checksum-verified)
+              run: scripts/security/install-tool.sh trufflehog "$TOOLS_DIR"
+            - name: Scan the full history for secrets and seed phrases
+              run: scripts/security/scan-secrets.sh --all
+
+    node-eol:
+        name: node-eol
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  ref: main
+                  persist-credentials: false
+                  sparse-checkout: |
+                      .nvmrc
+                      scripts/security
+            - name: Node.js end-of-life
+              run: node scripts/security/node-eol.mjs

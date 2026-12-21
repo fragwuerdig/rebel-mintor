@@ -1,0 +1,43 @@
+# Dependabot version updates. Security updates are separate: they open
+# immediately, one pull request per advisory, because "Dependabot security
+# updates" is enabled in the repository settings (docs/security/ci-security.md).
+# Nothing here auto-merges; a human merges after CI is green. Every
+# Dependabot pull request (version and security updates) is assigned to the
+# maintainer, which sends a GitHub notification.
+version: 2
+updates:
+    # One entry covers both workspaces (ui, worker): they share the root
+    # package-lock.json.
+    - package-ecosystem: npm
+      directory: /
+      schedule:
+          interval: weekly
+          day: monday
+      open-pull-requests-limit: 10
+      assignees: [fragwuerdig]
+      groups:
+          npm-minor-patch:
+              applies-to: version-updates
+              update-types: [minor, patch]
+          # Majors often come as linked migrations (vite + plugins, eslint +
+          # plugins, wrangler + the Workers vitest pool), so they arrive as one
+          # weekly pull request instead of one per package. Split off what is
+          # too big by hand.
+          npm-major:
+              applies-to: version-updates
+              update-types: [major]
+      commit-message:
+          prefix: 'chore(deps)'
+
+    - package-ecosystem: github-actions
+      directory: /
+      schedule:
+          interval: weekly
+          day: monday
+      assignees: [fragwuerdig]
+      groups:
+          github-actions:
+              applies-to: version-updates
+              patterns: ['*']
+      commit-message:
+          prefix: 'ci'
