@@ -1,0 +1,28 @@
+// Oxlint for the Cloudflare Worker. Shared rules: ../oxlint-base.jsonc.
+// No React rules and no browser env: runtime types come from
+// @cloudflare/workers-types via tsconfig.json.
+{
+  "$schema": "../node_modules/oxlint/configuration_schema.json",
+  "extends": [
+    "../oxlint-base.jsonc"
+  ],
+  "options": {
+    "typeAware": true,
+    "denyWarnings": true,
+    "reportUnusedDisableDirectives": "error"
+  },
+  "categories": {
+    "correctness": "error"
+  },
+  "plugins": [
+    "typescript",
+    "oxc"
+  ],
+  "env": {
+    "builtin": true
+  },
+  "ignorePatterns": [
+    "dist",
+    ".wrangler"
+  ]
+}

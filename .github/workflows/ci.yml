@@ -51,7 +51,7 @@ jobs:
               run: npm run build
             - name: Unit tests (worker, ui)
               run: npm test
-            - name: Test security scripts and exception lists
+            - name: Test security scripts, exception lists and lint canaries
               run: npm run test:security
 
     secrets:

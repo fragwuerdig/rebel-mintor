@@ -12,7 +12,7 @@
     "build": "npm run build -w ui && npm run build -w worker",
     "lint": "npm run lint -w worker && npm run lint -w ui",
     "test": "npm test -w worker && npm test -w ui",
-    "test:security": "node --test 'scripts/security/*.test.mjs'",
+    "test:security": "node --test 'scripts/*.test.mjs' 'scripts/security/*.test.mjs'",
     "dev": "concurrently -k -n worker,ui -c yellow,cyan \"npm run dev -w worker\" \"npm run dev -w ui\"",
     "deploy:backend": "npm run deploy -w worker",
     "deploy:ui": "npm run deploy -w ui",

@@ -1,0 +1,54 @@
+// Oxlint for the UI (React in the browser). Shared rules: ../oxlint-base.jsonc.
+// The react rules cover eslint-plugin-react-hooks 7 (including the React
+// Compiler rules) and react-refresh only-export-components (Vite settings).
+{
+  "$schema": "../node_modules/oxlint/configuration_schema.json",
+  "extends": [
+    "../oxlint-base.jsonc"
+  ],
+  "options": {
+    "typeAware": true,
+    "denyWarnings": true,
+    "reportUnusedDisableDirectives": "error"
+  },
+  "categories": {
+    "correctness": "error"
+  },
+  "plugins": [
+    "typescript",
+    "react",
+    "oxc"
+  ],
+  "env": {
+    "builtin": true,
+    "es2020": true,
+    "browser": true
+  },
+  "ignorePatterns": [
+    "dist"
+  ],
+  "rules": {
+    "react/rules-of-hooks": "error",
+    "react/exhaustive-deps": "error",
+    "react/static-components": "error",
+    "react/use-memo": "error",
+    "react/void-use-memo": "error",
+    "react/preserve-manual-memoization": "error",
+    "react/incompatible-library": "error",
+    "react/immutability": "error",
+    "react/globals": "error",
+    "react/refs": "error",
+    "react/set-state-in-effect": "error",
+    "react/error-boundaries": "error",
+    "react/purity": "error",
+    "react/set-state-in-render": "error",
+    "react/unsupported-syntax": "error",
+    "react/only-export-components": [
+      "error",
+      {
+        "allowConstantExport": true,
+        "allowCompoundComponents": true
+      }
+    ]
+  }
+}
