@@ -1,0 +1,7 @@
+# The CI and security tooling decides what may merge, and it runs from the
+# pull request's own checkout. With a single maintainer and no required
+# approvals this is advisory: it flags these paths for review, it does not
+# enforce it. See the review checklist in docs/security/ci-security.md.
+/.github/            @fragwuerdig
+/.githooks/          @fragwuerdig
+/scripts/security/   @fragwuerdig
