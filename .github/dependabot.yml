@@ -15,12 +15,19 @@ updates:
           day: monday
       open-pull-requests-limit: 10
       assignees: [fragwuerdig]
+      ignore:
+          # cosmjs 0.39 is a migration, not a routine bump: cosmwasm-stargate is
+          # renamed to @cosmjs/cosmwasm, account numbers and sequences become
+          # bigint, and its crypto modules fail to load in the Workers test
+          # pool. It touches transaction signing, so it is a separate change.
+          # Remove this entry with that migration; 0.40+ is still proposed.
+          - dependency-name: '@cosmjs*'
+            versions: ['0.39.x']
       groups:
           # TypeScript and Oxlint move together: oxlint-tsgolint bundles its own
-          # TypeScript, and type-aware lint should run on the same major as tsc.
-          # Listed first because Dependabot puts each
-          # dependency into the first group that matches, so a TypeScript major
-          # never lands in the shared majors pull request.
+          # TypeScript, and lint fails when its major differs from the installed
+          # one (scripts/check-typescript-major.mjs). Listed first, so a
+          # TypeScript major never lands in the shared majors pull request.
           typescript-oxlint:
               applies-to: version-updates
               patterns: ['typescript', 'oxlint', 'oxlint-tsgolint']
@@ -28,7 +35,8 @@ updates:
           # Worker's types), and 0.x minors are breaking: transaction signing
           # lives here, so they come as their own pull request.
           cosmjs:
-              patterns: ['@cosmjs/*', 'cosmjs-types']
+              applies-to: version-updates
+              patterns: ['@cosmjs*', 'cosmjs-types']
           npm-minor-patch:
               applies-to: version-updates
               update-types: [minor, patch]
