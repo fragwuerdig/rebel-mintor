@@ -15,12 +15,15 @@ updates:
           day: monday
       open-pull-requests-limit: 10
       assignees: [fragwuerdig]
-      ignore:
-          # typescript-eslint supports TypeScript only below 6.1, so a
-          # TypeScript major breaks lint. Remove this once it supports 7.
-          - dependency-name: typescript
-            update-types: ['version-update:semver-major']
       groups:
+          # TypeScript and Oxlint move together: oxlint-tsgolint bundles its own
+          # TypeScript, and type-aware lint should run on the same major as tsc.
+          # Listed first because Dependabot puts each
+          # dependency into the first group that matches, so a TypeScript major
+          # never lands in the shared majors pull request.
+          typescript-oxlint:
+              applies-to: version-updates
+              patterns: ['typescript', 'oxlint', 'oxlint-tsgolint']
           # cosmjs packages must move in lockstep (mixed versions break the
           # Worker's types), and 0.x minors are breaking: transaction signing
           # lives here, so they come as their own pull request.
@@ -29,8 +32,8 @@ updates:
           npm-minor-patch:
               applies-to: version-updates
               update-types: [minor, patch]
-          # Majors often come as linked migrations (vite + plugins, eslint +
-          # plugins, wrangler + the Workers vitest pool), so they arrive as one
+          # Majors often come as linked migrations (vite + plugins, MUI
+          # packages, wrangler + the Workers vitest pool), so they arrive as one
           # weekly pull request instead of one per package. Split off what is
           # too big by hand.
           npm-major:
