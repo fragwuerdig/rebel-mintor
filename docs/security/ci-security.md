@@ -99,6 +99,7 @@ These are manual steps for the maintainer. Apply the first group **before mergin
 
 Settings → Code security, and Settings → Actions → General:
 
+- Dependency graph (the `dependency-review` job fails with `Forbidden` without it)
 - Dependabot alerts and Dependabot security updates
 - Secret scanning and push protection
 - Approval required for workflow runs from **all external contributors**
