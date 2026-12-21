@@ -38,6 +38,11 @@ case "$mode" in
 esac
 if [ "${1:-}" = "--out" ]; then
     out="${2:?--out needs a file}"
+    shift 2
+fi
+if [ "$#" -ne 0 ]; then
+    echo "unexpected arguments: $*" >&2
+    exit 2
 fi
 
 # Peel tags and validate both ends: an annotated tag object or a ref that does

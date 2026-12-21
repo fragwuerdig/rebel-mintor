@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Finds BIP39 seed phrases (12+ consecutive English wordlist words on one
-// line) in lines added by Git commits. TruffleHog has no detector for them,
+// line, in lower, upper or title case) in lines added by Git commits,
+// including lines a merge commit adds while resolving conflicts and text
+// in files Git would treat as binary (UTF-16, for example). TruffleHog has no detector for them,
 // and the faucet's wallet mnemonic is the most valuable secret this repository
 // could leak.
 //
@@ -38,23 +40,34 @@ export function loadWordlist(file = join(here, 'bip39-english.txt')) {
     return new Set(words);
 }
 
+/** Lower-cases a token written in lower, upper or title case; null for mixed case (camelCase identifiers). */
+function normalizeWord(token) {
+    const lower = token.toLowerCase();
+    if (token === lower || token === token.toUpperCase()) return lower;
+    if (token[0] === token[0].toUpperCase() && token.slice(1) === lower.slice(1)) return lower;
+    return null;
+}
+
 /** True when the line holds a run of at least MIN_WORDS wordlist words that is not a known public phrase. */
 export function lineHasMnemonic(text, wordlist) {
     const separator = /^[\s"'`,]+$/;
     const isPhrase = (run) => run.length >= MIN_WORDS && !KNOWN_PUBLIC.has(run.join(' '));
+    // UTF-16 text shows up with NUL bytes between the characters.
+    const clean = text.replaceAll('\0', '');
     let run = [];
     let runEnd = -1;
-    for (const match of text.matchAll(/[a-z]+/g)) {
-        const word = match[0];
-        const joined = runEnd >= 0 && separator.test(text.slice(runEnd, match.index));
-        if (!joined || !wordlist.has(word)) {
+    for (const match of clean.matchAll(/[A-Za-z]+/g)) {
+        const word = normalizeWord(match[0]);
+        const listed = word !== null && wordlist.has(word);
+        const joined = runEnd >= 0 && separator.test(clean.slice(runEnd, match.index));
+        if (!joined || !listed) {
             if (isPhrase(run)) return true;
             run = [];
             runEnd = -1;
         }
-        if (wordlist.has(word)) {
+        if (listed) {
             run.push(word);
-            runEnd = match.index + word.length;
+            runEnd = match.index + match[0].length;
         }
     }
     return isPhrase(run);
@@ -83,7 +96,8 @@ export function* addedLines(patch) {
             inHeader = true;
             file = null;
         } else if (inHeader && raw.startsWith('+++ ')) {
-            const target = raw.slice(4);
+            // Git appends a TAB to names that contain spaces.
+            const target = raw.slice(4).replace(/\t$/, '');
             file = target === '/dev/null' ? null : target.replace(/^b\//, '');
         } else if (raw.startsWith('@@')) {
             inHeader = false;
@@ -111,12 +125,23 @@ export function scanPatch(patch, { wordlist, excludes = [] }) {
     return findings;
 }
 
+// Pinned options so a local Git config cannot change what the pre-push scan
+// sees compared with CI: unquoted paths, fixed a/ b/ prefixes, the root
+// commit's diff, no textconv, binary-looking files as text, and the lines a
+// merge adds on top of its automatic result (--diff-merges=remerge, Git 2.36+).
+export const GIT_LOG_ARGS = [
+    '-c', 'core.quotePath=false',
+    '-c', 'log.showRoot=true',
+    'log', '-p', '-U0', '--text', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames',
+    '--src-prefix=a/', '--dst-prefix=b/', '--diff-merges=remerge', '--format=%x00%H',
+];
+
 function gitLog(revisions, cwd) {
-    const result = spawnSync(
-        'git',
-        ['log', '-p', '-U0', '--no-color', '--no-ext-diff', '--no-renames', '--format=%x00%H', ...revisions, '--'],
-        { cwd, encoding: 'utf8', maxBuffer: 1024 * 1024 * 1024 }
-    );
+    const result = spawnSync('git', [...GIT_LOG_ARGS, ...revisions, '--'], {
+        cwd,
+        encoding: 'utf8',
+        maxBuffer: 1024 * 1024 * 1024,
+    });
     if (result.status !== 0) throw new Error(`git log failed: ${(result.stderr || '').trim()}`);
     return result.stdout;
 }

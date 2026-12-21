@@ -36,7 +36,9 @@ Four layers: the local pre-push hook, the CI `secrets` job, the nightly history 
 Two scanners run in each layer except push protection:
 
 - **TruffleHog** finds API keys, tokens and other provider-specific credentials.
-- **`scripts/security/scan-mnemonics.mjs`** finds BIP39 seed phrases, which neither TruffleHog nor GitHub push protection detects. It flags 12 or more consecutive words from the English BIP39 wordlist (`bip39-english.txt`, sha256 `2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda`, the official list) on one added line, separated by spaces, quotes or commas. Published test mnemonics (the Hardhat/Anvil default, the BIP39 `abandon … about` vectors) are ignored by content. A phrase split across lines is not detected.
+- **`scripts/security/scan-mnemonics.mjs`** finds BIP39 seed phrases, which neither TruffleHog nor GitHub push protection detects. It flags 12 or more consecutive words from the English BIP39 wordlist (`bip39-english.txt`, sha256 `2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda`, the official list) on one added line, in lower, upper or title case, separated by spaces, quotes or commas. It also reads lines a merge commit adds while resolving conflicts, and files Git treats as binary (UTF-16 text, for example). Published test mnemonics (the Hardhat/Anvil default, the BIP39 `abandon … about` vectors) are ignored by content.
+
+  Not detected: a phrase split across lines (one word per line, multi-line YAML lists), numbered lists (`1. word 2. word`), other separators (hyphens, `+`, `%20`, escaped `\n`), and commit messages. Keep the mnemonic out of the repository in every form; the scan is a safety net, not a licence.
 
 **The faucet mnemonic must never be committed.** It lives only in the Cloudflare secret `MNEMONIC` and, for local development, in the gitignored `worker/.dev.vars`.
 
