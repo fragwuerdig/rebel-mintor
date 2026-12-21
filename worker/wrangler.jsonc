@@ -7,7 +7,8 @@
   // Only reachable through the custom-domain route below; no *.workers.dev entry point.
   "workers_dev": false,
   "preview_urls": false,
-  // Set ROUTE_PATTERN / ZONE_NAME to your domain before `npm run deploy:backend`.
+  // Placeholder. `npm run deploy` passes the real route (<host>/v1/*) with --route,
+  // taking the host from worker/.deploy.env (gitignored) or asking for it.
   // The Pages project for the UI must use the same hostname.
   "routes": [{ "pattern": "faucet.example.com/v1/*", "zone_name": "example.com" }],
   "vars": {
@@ -15,7 +16,7 @@
     "GAS_PRICE": "29uluna",
     "LOG_LEVEL": "info"
   },
-  // MNEMONIC is a secret: `wrangler secret put MNEMONIC` (prod) or worker/.dev.vars (local).
+  // MNEMONIC is a secret: `npm run deploy` asks for it (prod), worker/.dev.vars (local).
   "durable_objects": {
     "bindings": [{ "name": "COORDINATOR", "class_name": "Coordinator" }]
   },

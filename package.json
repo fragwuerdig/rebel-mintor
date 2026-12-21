@@ -14,10 +14,12 @@
     "test": "npm test -w worker && npm test -w ui",
     "test:security": "node --test 'scripts/*.test.mjs' 'scripts/security/*.test.mjs'",
     "dev": "concurrently -k -n worker,ui -c yellow,cyan \"npm run dev -w worker\" \"npm run dev -w ui\"",
-    "deploy:backend": "npm run deploy -w worker",
+    "deploy": "node scripts/deploy.mjs",
+    "deploy:backend": "node scripts/deploy.mjs --backend-only",
     "deploy:ui": "npm run deploy -w ui",
     "typecheck": "npm run typecheck -w worker && npm exec -w ui -- tsc -b",
-    "prepare": "git rev-parse --is-inside-work-tree >/dev/null 2>&1 && git config core.hooksPath .githooks || true"
+    "prepare": "git rev-parse --is-inside-work-tree >/dev/null 2>&1 && git config core.hooksPath .githooks || true",
+    "deploy:verify": "node scripts/deploy.mjs --verify-only"
   },
   "devDependencies": {
     "concurrently": "^10.1.0"

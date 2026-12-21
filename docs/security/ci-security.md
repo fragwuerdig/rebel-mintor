@@ -50,7 +50,7 @@ For the faucet mnemonic:
 
 1. Create a new `rebel-2` wallet and fund it.
 2. Move the remaining funds out of the exposed wallet.
-3. Set the new mnemonic: `npx wrangler secret put MNEMONIC` in `worker/`, then `npm run deploy:backend`.
+3. Deploy with the new mnemonic: `npm run deploy:backend -- --rotate-mnemonic`. The script asks for it, shows its address for confirmation and uploads it with the Worker version.
 4. Update `worker/.dev.vars` locally.
 
 For any other credential, revoke and reissue it at its issuer.
