@@ -53,7 +53,7 @@ describe('explorerTxUrl', () => {
   it('fills the hash into the configured template', () => {
     expect(explorerTxUrl('ABC', 'https://x.test/tx/{hash}')).toBe('https://x.test/tx/ABC')
   })
-  it('falls back to the default testnet explorer', () => {
-    expect(explorerTxUrl('ABC', '')).toContain('/testnet/tx/ABC')
+  it('falls back to the default rebel-2 explorer', () => {
+    expect(explorerTxUrl('ABC', '')).toBe('https://finder.terra-classic.hexxagon.io/rebel-2/tx/ABC')
   })
 })

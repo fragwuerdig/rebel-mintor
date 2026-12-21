@@ -9,7 +9,7 @@ export interface PollOptions {
   now?: () => number;
 }
 
-const DEFAULT_EXPLORER = "https://finder.terra-classic.hexxagon.io/testnet/tx/{hash}";
+const DEFAULT_EXPLORER = "https://finder.terra-classic.hexxagon.io/rebel-2/tx/{hash}";
 
 /** Explorer link for a tx hash; template from VITE_EXPLORER_TX_URL (must contain `{hash}`). */
 export function explorerTxUrl(hash: string, template: string | undefined = import.meta.env.VITE_EXPLORER_TX_URL): string {
