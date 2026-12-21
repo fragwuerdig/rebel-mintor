@@ -39,16 +39,24 @@ Optional: set `VITE_EXPLORER_TX_URL` (see `ui/.env.example`) to change the explo
 
 ### Deploying
 
-You need a Cloudflare account with a zone (domain) on Cloudflare. Run `npx wrangler login` once.
+You need a Cloudflare account with the faucet's zone (domain) in it.
 
-1. **Configure the domain.** In `worker/wrangler.jsonc`, replace `faucet.example.com/v1/*` and `example.com` with your hostname and zone. Optionally adjust `RPC_URL`/`GAS_PRICE`.
-2. **Store the wallet secret:**
-   ```sh
-   cd worker && npx wrangler secret put MNEMONIC
-   ```
-3. **Deploy the API:** `npm run deploy:backend`
-4. **Deploy the UI:** `npm run deploy:ui`. The first run creates the Pages project `rebel-mintor-ui`.
-5. **Connect the domain.** In the Cloudflare dashboard, attach the same hostname to the Pages project as a custom domain. Then check that `https://<host>/v1/tx/<64 hex chars>` returns JSON from the Worker, not the UI.
+```sh
+npm run deploy
+```
+
+The script deploys the API (Worker) and then the UI (Pages project `rebel-mintor-ui`). Along the way it asks for anything it does not know yet:
+
+- **Cloudflare login.** It runs `wrangler login` if you are not logged in.
+- **Cloudflare account,** only when your login has more than one.
+- **Hostname,** for example `faucet.example.com`, on the first run. Account and hostname are stored in `worker/.deploy.env` (gitignored), so the public repository never names them. The API goes to `<host>/v1/*`, and the UI is served on the same host. Change both with `npm run deploy -- --reconfigure`, or set `FAUCET_HOST` or `CLOUDFLARE_ACCOUNT_ID` for one run.
+- **Faucet mnemonic,** on the first deploy (the Worker does not exist yet). Input is hidden and checked against the BIP39 wordlist and checksum. The script then shows the wallet address (`m/44'/330'/0'/0/0`) for you to confirm before uploading it with the Worker version. It is never printed, and the upload file lives in memory (`/dev/shm`) and is removed on every exit. Replace it with `npm run deploy -- --rotate-mnemonic`. If the script cannot tell whether the secret is set, it stops instead of asking.
+
+At the end, the script checks that `https://<host>/` serves the UI and `https://<host>/v1/...` answers with JSON from the Worker.
+
+**First deploy only:** in the Cloudflare dashboard, open Workers & Pages, then `rebel-mintor-ui`, then Custom domains, and add the same hostname. Then run `npm run deploy:verify`.
+
+Other commands: `npm run deploy:backend` (API only), `npm run deploy:ui` (UI only), `npm run deploy:verify` (check only).
 
 Notes:
 - The coordinator derives the wallet once per Durable Object start. That takes about 90 ms of CPU, and each signature about 5 ms. The Workers Free plan allows 10 ms CPU per request, so plan on **Workers Paid**, or check the first mint on Free.

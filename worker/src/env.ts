@@ -2,7 +2,7 @@ import type { Coordinator } from "./coordinator";
 
 export interface Env {
   COORDINATOR: DurableObjectNamespace<Coordinator>;
-  /** Secret: `wrangler secret put MNEMONIC` or worker/.dev.vars. Never log it. */
+  /** Secret: set by `npm run deploy` (prod) or worker/.dev.vars (local). Never log it. */
   MNEMONIC: string;
   RPC_URL: string;
   GAS_PRICE: string;
