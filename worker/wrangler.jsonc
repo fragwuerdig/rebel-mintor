@@ -1,0 +1,24 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "rebel-mintor",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  // Only reachable through the custom-domain route below; no *.workers.dev entry point.
+  "workers_dev": false,
+  "preview_urls": false,
+  // Set ROUTE_PATTERN / ZONE_NAME to your domain before `npm run deploy:backend`.
+  // The Pages project for the UI must use the same hostname.
+  "routes": [{ "pattern": "faucet.example.com/v1/*", "zone_name": "example.com" }],
+  "vars": {
+    "RPC_URL": "https://rpc.luncblaze.com",
+    "GAS_PRICE": "29uluna",
+    "LOG_LEVEL": "info"
+  },
+  // MNEMONIC is a secret: `wrangler secret put MNEMONIC` (prod) or worker/.dev.vars (local).
+  "durable_objects": {
+    "bindings": [{ "name": "COORDINATOR", "class_name": "Coordinator" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Coordinator"] }],
+  "observability": { "enabled": true }
+}

@@ -1,0 +1,2 @@
+# Copy to worker/.dev.vars (gitignored) for `npm run dev`. Use a funded rebel-2 test wallet.
+MNEMONIC="word1 word2 ... word24"
