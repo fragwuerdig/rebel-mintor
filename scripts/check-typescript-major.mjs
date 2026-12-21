@@ -7,9 +7,11 @@
 // oxlint-tsgolint encodes its bundled TypeScript in its own version:
 // 7.1.2000 bundles TypeScript 7.1.2.
 //
-//   node scripts/check-typescript-major.mjs   # exit 0 when the majors match, 1 otherwise
+//   node scripts/check-typescript-major.mjs [repo-root]   # exit 0 when the majors match, 1 otherwise
+import { realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { pathToFileURL } from 'node:url';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 /** "7.1.2" or "7.1.2000" → 7; anything else → null. */
 export function parseMajor(version) {
@@ -35,7 +37,7 @@ export function compareMajors(typescriptVersion, tsgolintVersion) {
 
 /** Reads a package's installed version as resolved from `fromDir`; null when it is not installed. */
 export function installedVersion(name, fromDir) {
-    const require = createRequire(pathToFileURL(`${fromDir}/`));
+    const require = createRequire(join(fromDir, 'noop.js'));
     try {
         return require(`${name}/package.json`).version;
     } catch {
@@ -43,17 +45,28 @@ export function installedVersion(name, fromDir) {
     }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-    const root = new URL('..', import.meta.url).pathname;
-    // Each workspace resolves its own copy; check both, since either could drift.
+/** Checks every workspace (each resolves its own copies, either could drift); returns the problems found. */
+export function checkWorkspaces(root, workspaces = ['ui', 'worker']) {
     const problems = [];
-    for (const workspace of ['ui', 'worker']) {
-        const dir = `${root}${workspace}`;
+    for (const workspace of workspaces) {
+        const dir = join(root, workspace);
         const problem = compareMajors(installedVersion('typescript', dir), installedVersion('oxlint-tsgolint', dir));
         if (problem) problems.push(`${workspace}: ${problem}`);
     }
-    if (problems.length > 0) {
-        for (const problem of problems) console.error(`::error::${problem}`);
-        process.exit(1);
+    return problems;
+}
+
+function isMain() {
+    try {
+        return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1] ?? '');
+    } catch {
+        return false;
     }
+}
+
+if (isMain()) {
+    const root = process.argv[2] ?? fileURLToPath(new URL('..', import.meta.url));
+    const problems = checkWorkspaces(root);
+    for (const problem of problems) console.error(`::error::${problem}`);
+    process.exit(problems.length > 0 ? 1 : 0);
 }

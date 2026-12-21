@@ -53,10 +53,45 @@ describe('installedVersion', () => {
     });
 });
 
-describe('check-typescript-major.mjs in this repository', () => {
-    it('passes with the installed versions', () => {
-        const script = fileURLToPath(new URL('./check-typescript-major.mjs', import.meta.url));
+describe('check-typescript-major.mjs command line', () => {
+    const script = fileURLToPath(new URL('./check-typescript-major.mjs', import.meta.url));
+    const fakePackage = (root, workspace, name, version) => {
+        const dir = join(root, workspace, 'node_modules', name);
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, 'package.json'), JSON.stringify({ name, version }));
+    };
+
+    it('passes with the versions installed in this repository', () => {
         const r = spawnSync(process.execPath, [script], { encoding: 'utf8' });
         assert.equal(r.status, 0, r.stderr);
+    });
+
+    it('fails with exit 1 and names the workspace when majors differ, also under a path with spaces', () => {
+        const root = mkdtempSync(join(tmpdir(), 'ts major \u00e9 '));
+        try {
+            for (const ws of ['ui', 'worker']) fakePackage(root, ws, 'oxlint-tsgolint', '7.1.2000');
+            fakePackage(root, 'ui', 'typescript', '7.1.2');
+            fakePackage(root, 'worker', 'typescript', '6.0.3');
+            const r = spawnSync(process.execPath, [script, root], { encoding: 'utf8' });
+            assert.equal(r.status, 1, r.stdout + r.stderr);
+            assert.match(r.stderr, /::error::worker: typescript 6\.0\.3/);
+            assert.doesNotMatch(r.stderr, /::error::ui:/);
+        } finally {
+            rmSync(root, { recursive: true, force: true });
+        }
+    });
+
+    it('passes on matching fixtures under a path with spaces', () => {
+        const root = mkdtempSync(join(tmpdir(), 'ts major ok '));
+        try {
+            for (const ws of ['ui', 'worker']) {
+                fakePackage(root, ws, 'oxlint-tsgolint', '7.1.2000');
+                fakePackage(root, ws, 'typescript', '7.1.2');
+            }
+            const r = spawnSync(process.execPath, [script, root], { encoding: 'utf8' });
+            assert.equal(r.status, 0, r.stderr);
+        } finally {
+            rmSync(root, { recursive: true, force: true });
+        }
     });
 });
