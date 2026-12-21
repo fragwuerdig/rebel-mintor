@@ -1,0 +1,12 @@
+# Config for actions/dependency-review-action (pull requests only).
+# Fails a PR that adds or changes a dependency with a High or Critical
+# advisory. allow-ghsas mirrors scripts/security/unfixable-advisories.txt;
+# scripts/security/exceptions-sync.test.mjs fails the build on drift.
+fail-on-severity: high
+# Default is runtime only; vite, wrangler and the test toolchain are
+# devDependencies.
+fail-on-scopes:
+  - runtime
+  - development
+comment-summary-in-pr: never
+allow-ghsas: []
