@@ -76,7 +76,8 @@ export class Coordinator extends DurableObject<Env> {
     super(ctx, env);
     this.log = createLogger(env.LOG_LEVEL);
     this.chain = new CosmjsChain({ rpcUrl: env.RPC_URL, mnemonic: env.MNEMONIC, gasPrice: env.GAS_PRICE });
-    ctx.blockConcurrencyWhile(async () => {
+    // Not awaited by design: the runtime holds incoming events until this settles.
+    void ctx.blockConcurrencyWhile(async () => {
       const sql = ctx.storage.sql;
       sql.exec(`CREATE TABLE IF NOT EXISTS slots (key TEXT PRIMARY KEY, created_at INTEGER NOT NULL, tx_hash TEXT)`);
       sql.exec(`CREATE TABLE IF NOT EXISTS txs (
